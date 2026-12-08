@@ -1,7 +1,60 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "job-market-ai-dwh"
 version = "0.1.0"
-description = "Add your description here"
+description = "Multi-source IT Job Market Lakehouse & DWH (Data Vault 2.0, Apache Iceberg, dbt, pgvector)"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "boto3>=1.35.0",
+    "boto3-stubs~=1.44.18",
+    "httpx>=0.27.2",
+    "pyarrow>=18.0.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "tenacity>=9.0.0",
+]
+
+[project.optional-dependencies]
+lakehouse = [
+    "pyspark>=3.5.3",
+]
+ai = [
+    "sentence-transformers>=3.3.0",
+    "openai>=1.55.0",
+]
+dwh = [
+    "dbt-core>=1.9.0",
+    "dbt-postgres>=1.9.0",
+    "psycopg[binary]>=3.2.0",
+    "pgvector>=0.3.6",
+]
+ui = [
+    "streamlit>=1.40.0",
+    "plotly>=5.24.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+    "sqlfluff>=3.2.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/job_dwh"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
