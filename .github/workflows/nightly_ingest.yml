@@ -2,7 +2,6 @@ name: Nightly Bronze Ingestion
 
 on:
   schedule:
-    # Каждый день в 00:15 UTC (03:15 МСК) — ноутбук при этом выключен!
     - cron: "15 0 * * *"
   workflow_dispatch:
     inputs:
