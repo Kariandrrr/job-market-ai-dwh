@@ -916,6 +916,7 @@ dependencies = [
     { name = "pyarrow" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
+    { name = "ruff" },
     { name = "tenacity" },
 ]
 
@@ -960,6 +961,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.9.0" },
     { name = "pydantic-settings", specifier = ">=2.6.0" },
     { name = "pyspark", marker = "extra == 'lakehouse'", specifier = ">=3.5.3" },
+    { name = "ruff", specifier = ">=0.17.6" },
     { name = "sentence-transformers", marker = "extra == 'ai'", specifier = ">=3.3.0" },
     { name = "streamlit", marker = "extra == 'ui'", specifier = ">=1.40.0" },
     { name = "tenacity", specifier = ">=9.0.0" },
