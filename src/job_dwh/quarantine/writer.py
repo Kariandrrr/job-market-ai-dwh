@@ -7,6 +7,7 @@ from typing import Any, Literal
 class QuarantineThresholdExceeded(RuntimeError):
     """Raised when the share of invalid records breaches the circuit-breaker limit."""
 
+
 @dataclass(slots=True)
 class QuarantineRecord:
     """Dead-letter record capturing a failed contract check and its original payload."""
@@ -33,19 +34,22 @@ class QuarantineRecord:
             ensure_ascii=False,
         )
 
+
 class QuarantineBuffer:
     """Collects rejected records during a batch run and enforces quality thresholds."""
 
-    def __init__(self,
-                 stage: Literal["ingestion", "llm"],
-                 logical_date: str,
-                 warn_rate: float = 0.05,
-                 fail_rate: float = 0.30) -> None:
+    def __init__(
+        self,
+        stage: Literal["ingestion", "llm"],
+        logical_date: str,
+        warn_rate: float = 0.05,
+        fail_rate: float = 0.30,
+    ) -> None:
         self.stage = stage
         self.logical_date = logical_date
         self.warn_rate = warn_rate
         self.fail_rate = fail_rate
-        self.valid_count: int =0
+        self.valid_count: int = 0
         self._rejected: list[QuarantineRecord] = []
 
     @property
