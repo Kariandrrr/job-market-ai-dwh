@@ -21,7 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 lakehouse = [
-    "pyspark>=3.5.3",
+    "pyspark>=3.5.3,<3.6.0",
 ]
 ai = [
     "sentence-transformers>=3.3.0",

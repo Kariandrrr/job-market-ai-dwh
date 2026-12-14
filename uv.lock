@@ -960,7 +960,7 @@ requires-dist = [
     { name = "pyarrow", specifier = ">=18.0.0" },
     { name = "pydantic", specifier = ">=2.9.0" },
     { name = "pydantic-settings", specifier = ">=2.6.0" },
-    { name = "pyspark", marker = "extra == 'lakehouse'", specifier = ">=3.5.3" },
+    { name = "pyspark", marker = "extra == 'lakehouse'", specifier = ">=3.5.3,<3.6.0" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "sentence-transformers", marker = "extra == 'ai'", specifier = ">=3.3.0" },
     { name = "streamlit", marker = "extra == 'ui'", specifier = ">=1.40.0" },
@@ -2210,12 +2210,12 @@ wheels = [
 
 [[package]]
 name = "pyspark"
-version = "4.3.0"
+version = "3.5.10"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "py4j" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/46/b2/4e28aaffe28db4745ac5df3ee9115719c1b5da5cce4106bee99c82d1eb2c/pyspark-4.3.0.tar.gz", hash = "sha256:e8c517948eff7088a7aa07449aa8eafa4a15a8d50319de2525a6fd26622476c6", size = 455910862, upload-time = "2026-10-30T15:30:57.079Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ee/b3/fa1d39278276c100ce77856abd1b55f9f2d5f6d763bf712acb4d5db9236a/pyspark-3.5.10.tar.gz", hash = "sha256:a1c89c22bd4ed5954441aa4bfc83227ba6a483a4b216785ee90d02e2a2b57017", size = 317942231, upload-time = "2026-11-22T22:10:43.698Z" }
 
 [[package]]
 name = "pytest"
