@@ -24,6 +24,14 @@ _PLACEHOLDER_VALUES = {
 
 
 class Settings(BaseSettings):
+    """Centralized configuration loaded from OS env variables and `.env`.
+
+    `pydantic-settings` automatically maps each field name (case-insensitively)
+    to the matching environment variable — e.g. `s3_bucket` reads `S3_BUCKET`
+    from OS env first, then from `<project_root>/.env`, and only uses the field
+    default if neither is set.
+    """
+
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
         env_file_encoding="utf-8",
@@ -42,6 +50,19 @@ class Settings(BaseSettings):
     s3_access_key: str = ""
     s3_secret_key: str = ""
 
+    # Apache Iceberg Lakehouse Settings
+    iceberg_catalog_name: str = "lakehouse"
+    iceberg_jdbc_url: str = ""
+    iceberg_jdbc_user: str = ""
+    iceberg_jdbc_password: str = ""
+    iceberg_warehouse: str = ""
+    jar_cache_dir: Path = Path.home() / ".cache" / "job-market-dwh" / "jars"
+
+    # Reference FX rates for analytical RUB normalization in Silver
+    fx_usd_rub: float = Field(default=100.0, gt=0)
+    fx_usd_eur: float = Field(default=106.0, gt=0)
+
+    # HTTP & rate-limit settings
     http_timeout_sec: float = 20.0
     habr_request_delay_sec: float = 0.35
     user_agent: str = "JobMarketLakehouse/0.1 (+https://github.com/Kariandrrr)"
@@ -72,6 +93,30 @@ class Settings(BaseSettings):
                     f"STORAGE_BACKEND='s3' requires real values in .env / env for: {joined}"
                 )
         return self
+
+    def resolved_bronze_root(self) -> str:
+        """Return Spark-compatible URI to the root 'bronze/vacancies' prefix"""
+        if self.storage_backend == "s3":
+            return f"s3a://{self.s3_bucket}/bronze/vacancies"
+        return f"file://{(self.local_data_dir.resolve() / 'bronze' / 'vacancies')}"
+
+    def resolved_iceberg_warehouse(self) -> str:
+        """Return Spark-compatible URI for the Apache Iceberg warehouse root"""
+        if self.iceberg_warehouse.strip():
+            return self.iceberg_warehouse.strip()
+        if self.storage_backend == "s3":
+            return f"s3a://{self.s3_bucket}/warehouse"
+        wh_path = self.local_data_dir.resolve() / "warehouse"
+        wh_path.mkdir(parents=True, exist_ok=True)
+        return f"file://{wh_path}"
+
+    def resolved_iceberg_url(self) -> str:
+        """Return ACID JDBC catalog URI (defaults to lightweight local SQLite file)."""
+        if self.iceberg_jdbc_url.strip():
+            return self.iceberg_jdbc_url.strip()
+        db_dir = self.local_data_dir.resolve()
+        db_dir.mkdir(parents=True, exist_ok=True)
+        return f"jdbc:sqlite:{db_dir / 'iceberg_catalog.db'}"
 
 
 settings = Settings()
