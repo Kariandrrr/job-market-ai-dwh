@@ -41,9 +41,14 @@ ui = [
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",
-    "ruff>=0.8.0",
+    "ruff>=0.17.7",
     "sqlfluff>=3.2.0",
 ]
+
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/job_dwh"]
@@ -51,7 +56,7 @@ packages = ["src/job_dwh"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
