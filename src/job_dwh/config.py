@@ -47,20 +47,20 @@ class Settings(BaseSettings):
     s3_endpoint_url: str = "https://storage.yandexcloud.net"
     s3_region: str = "ru-central1"
     s3_bucket: str = ""
-    s3_access_key: str = ""
-    s3_secret_key: str = ""
+    s3_access_key: str = Field(default="", repr=False)
+    s3_secret_key: str = Field(default="", repr=False)
 
     # Apache Iceberg Lakehouse Settings
     iceberg_catalog_name: str = "lakehouse"
     iceberg_jdbc_url: str = ""
     iceberg_jdbc_user: str = ""
-    iceberg_jdbc_password: str = ""
+    iceberg_jdbc_password: str = Field(default="", repr=False)
     iceberg_warehouse: str = ""
     jar_cache_dir: Path = Path.home() / ".cache" / "job-market-dwh" / "jars"
 
     # Reference FX rates for analytical RUB normalization in Silver
     fx_usd_rub: float = Field(default=100.0, gt=0)
-    fx_usd_eur: float = Field(default=106.0, gt=0)
+    fx_eur_rub: float = Field(default=106.0, gt=0)
 
     # HTTP & rate-limit settings
     http_timeout_sec: float = 20.0
@@ -72,8 +72,8 @@ class Settings(BaseSettings):
     quarantine_fail_rate: float = Field(default=0.30, ge=0.0, le=1.0)
 
     # Optional Telegram notifications (leave empty to disable)
-    telegram_bot_token: str = ""
-    telegram_chat_id: str = ""
+    telegram_bot_token: str = Field(default="", repr=False)
+    telegram_chat_id: str = Field(default="", repr=False)
 
     @model_validator(mode="after")
     def validate_s3_settings_when_enabled(self) -> "Settings":
