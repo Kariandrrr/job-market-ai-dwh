@@ -85,6 +85,7 @@ def build_spark_session(
     shuffle_partitions: int = 4,
 ) -> SparkSession:
     """Create a lightweight local SparkSession wired to Apache Iceberg & Yandex S3 / disk"""
+    from pyspark.sql import SparkSession
 
     os.environ.setdefault("SPARK_LOCAL_IP", "127.0.0.1")
 
