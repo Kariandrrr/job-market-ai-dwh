@@ -932,6 +932,7 @@ dwh = [
     { name = "psycopg", extra = ["binary"] },
 ]
 lakehouse = [
+    { name = "py4j" },
     { name = "pyspark" },
 ]
 ui = [
@@ -957,6 +958,7 @@ requires-dist = [
     { name = "pgvector", marker = "extra == 'dwh'", specifier = ">=0.3.6" },
     { name = "plotly", marker = "extra == 'ui'", specifier = ">=5.24.0" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'dwh'", specifier = ">=3.2.0" },
+    { name = "py4j", marker = "extra == 'lakehouse'", specifier = ">=0.10.9.7,<0.10.9.10" },
     { name = "pyarrow", specifier = ">=18.0.0" },
     { name = "pydantic", specifier = ">=2.9.0" },
     { name = "pydantic-settings", specifier = ">=2.6.0" },
