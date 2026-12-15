@@ -12,7 +12,8 @@ RecordSource = Literal["trudvsem", "habr_career"]
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WHITESPACE_RE = re.compile(r"\s+")
 
-def clean_html_text(raw:str) -> str:
+
+def clean_html_text(raw: str) -> str:
     """Strip HTML tags, decode HTML entities, and normalize whitespace"""
     unescaped = html.unescape(raw)
     without_tags = _HTML_TAG_RE.sub(" ", unescaped)
@@ -75,12 +76,11 @@ class VacancyBronzeRecord(BaseModel):
 
     @field_validator("salary_currency")
     @classmethod
-    def normalize_currency(cls, value: str | None ) -> str|None:
+    def normalize_currency(cls, value: str | None) -> str | None:
         if value is None or not value.strip():
             return None
         upper = value.strip().upper()
         return cls._CURRENCY_ALIASES.get(upper, upper)
-
 
     @field_validator("published_at", mode="before")
     @classmethod
@@ -101,13 +101,12 @@ class VacancyBronzeRecord(BaseModel):
             return dt.replace(tzinfo=UTC)
         return dt.astimezone(UTC)
 
-
     @model_validator(mode="after")
     def validate_salary_and_compute_hash(self) -> "VacancyBronzeRecord":
         if (
-                self.salary_from is not None
-                and self.salary_to is not None
-                and 0 < self.salary_to < self.salary_from
+            self.salary_from is not None
+            and self.salary_to is not None
+            and 0 < self.salary_to < self.salary_from
         ):
             raise ValueError(
                 f"Invalid salary range: salary_from ({self.salary_from}) "

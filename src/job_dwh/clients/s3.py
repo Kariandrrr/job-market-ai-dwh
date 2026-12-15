@@ -15,12 +15,13 @@ class ObjectStorage:
     Allows zero-setup laptop development (`STORAGE_BACKEND=local`) and seamless
     cloud execution in GitHub Actions (`STORAGE_BACKEND=s3` -> Yandex Object Storage / MinIO).
     """
+
     def __init__(self, cfg: Settings = settings) -> None:
         self.cfg = cfg
         self._s3 = None
 
     def _s3_client(self):
-        if self._s3 is None: 
+        if self._s3 is None:
             if not self.cfg.s3_access_key or not self.cfg.s3_secret_key:
                 raise ValueError("STORAGE_BACKEND='s3' requires S3_ACCESS_KEY and S3_SECRET_KEY.")
             self._s3 = boto3.client(
@@ -32,10 +33,9 @@ class ObjectStorage:
             )
         return self._s3
 
-    def put_bytes(self,
-                  key: str,
-                  payload: bytes,
-                  content_type: str = "application/octet-stream") -> str:
+    def put_bytes(
+        self, key: str, payload: bytes, content_type: str = "application/octet-stream"
+    ) -> str:
         """Idempotently overwrite an object key in local storage or S3."""
         clean_key = key.lstrip("/")
 
