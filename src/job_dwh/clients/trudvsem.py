@@ -2,7 +2,7 @@ import re
 from typing import Any
 
 import httpx
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from job_dwh.config import settings
 
@@ -19,7 +19,7 @@ def _is_retryable_error(exc: BaseException) -> bool:
 
 
 @retry(
-    retry=_is_retryable_error,
+    retry=retry_if_exception(_is_retryable_error),
     wait=wait_exponential(multiplier=1, min=1, max=15),
     stop=stop_after_attempt(3),
     reraise=True,
