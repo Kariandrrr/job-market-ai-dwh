@@ -2,12 +2,12 @@ import argparse
 from datetime import date
 from typing import Any
 
+import httpx
 from pydantic import ValidationError
 
 from job_dwh.clients.alerts import send_telegram_alert
 from job_dwh.clients.habr_career import fetch_habr_vacancies
 from job_dwh.clients.s3 import ObjectStorage
-from job_dwh.clients.trudvsem import fetch_trudvsem_vacancies
 from job_dwh.config import DEFAULT_SEARCH_QUERIES, Settings, settings
 from job_dwh.contracts.vacancy_raw import BRONZE_ARROW_SCHEMA, RecordSource, VacancyBronzeRecord
 from job_dwh.quarantine.writer import QuarantineBuffer
@@ -39,6 +39,20 @@ def _validate_batch(
     return valid_rows
 
 
+def fetch_for_source(
+    source: RecordSource, queries: tuple[str, ...], logical_date: str, max_per_query: int
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    if source == "trudvsem":
+        return fetch_habr_vacancies(
+            queries=queries, logical_date=logical_date, max_per_query=max_per_query
+        )
+    if source == "habr_career":
+        return fetch_habr_vacancies(
+            queries=queries, logical_date=logical_date, max_per_query=min(max_per_query, 25)
+        )
+    raise ValueError(f"Unsupported source: {source}")
+
+
 def run_daily_ingestion(
     logical_date: str | None = None,
     sources: tuple[RecordSource, ...] = AVAILABLE_SOURCES,
@@ -61,23 +75,26 @@ def run_daily_ingestion(
 
     written_paths: dict[str, str] = {}
     counts_by_source: dict[str, int] = {}
+    failed_sources: dict[str, str] = {}
 
     for source in sources:
         print(f"[{dt}] Fetching source='{source}' across {len(queries)} queries...")
-        if source == "trudvsem":
-            candidates = fetch_trudvsem_vacancies(
+        try:
+            candidates = fetch_for_source(
+                source=source,
                 queries=queries,
                 logical_date=dt,
                 max_per_query=max_per_query,
             )
-        elif source == "habr_career":
-            candidates = fetch_habr_vacancies(
-                queries=queries,
-                logical_date=dt,
-                max_per_query=min(max_per_query, 25),
+        except httpx.HTTPError as exc:
+            err_msg = f"{type(exc).__name__}: {exc}"
+            failed_sources[source] = err_msg
+            counts_by_source[source] = 0
+            print(
+                f"  ⚠ Source '{source}' unreachable ({err_msg}) — "
+                "isolated via Bulkhead, continuing with remaining sources."
             )
-        else:
-            raise ValueError(f"Unsupported source: {source}")
+            continue
 
         valid_rows = _validate_batch(source=source, candidates=candidates, quarantine=quarantine)
         counts_by_source[source] = len(valid_rows)
@@ -104,6 +121,11 @@ def run_daily_ingestion(
             f"({quarantine.error_rate:.1%}) -> {quarantine_uri}"
         )
 
+    if len(failed_sources) == len(sources):
+        alert_msg = f"🚨 [job-market-dwh] All sources failed on {dt}: {failed_sources}"
+        send_telegram_alert(alert_msg)
+        raise RuntimeError(alert_msg)
+
     warn_triggered = quarantine.check_circuit_breaker()
 
     summary = (
@@ -111,15 +133,20 @@ def run_daily_ingestion(
         f"valid={quarantine.valid_count} ({counts_by_source}), "
         f"quarantined={quarantine.rejected_count} ({quarantine.error_rate:.1%})"
     )
+    if failed_sources:
+        summary += f" | degraded_sources={list(failed_sources.keys())}"
     print(summary)
 
     if warn_triggered:
         send_telegram_alert(f"⚠️ High quarantine rate: {summary}")
+    else:
+        send_telegram_alert(f"✅ {summary}")
 
     return {
         "logical_date": dt,
         "valid_total": quarantine.valid_count,
         "counts_by_source": counts_by_source,
+        "failed_sources": failed_sources,
         "quarantined_total": quarantine.rejected_count,
         "error_rate": quarantine.error_rate,
         "bronze_paths": written_paths,
