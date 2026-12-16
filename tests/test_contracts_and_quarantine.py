@@ -139,3 +139,34 @@ def test_settings_loads_env_and_fails_fast_on_incomplete_s3(
     cfg = Settings(_env_file=None)
     assert cfg.storage_backend == "s3"
     assert cfg.s3_bucket == "karina-job-dwh-2026"
+
+
+def test_bulkhead_isolates_geo_blocked_source_and_saves_healthy_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from job_dwh.ingestion import ingest_jobs
+
+    def fake_fetch(
+        source: str,
+        queries: tuple[str, ...],
+        logical_date: str,
+        max_per_query: int,
+    ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        if source == "trudvsem":
+            raise httpx.ReadTimeout("Geo-filtered timeout from foreign CI runner")
+        good = _sample_valid_dict(logical_date=logical_date)
+        return [(good, good)]
+
+    monkeypatch.setattr(ingest_jobs, "_fetch_for_source", fake_fetch)
+    monkeypatch.setattr(ingest_jobs, "send_telegram_alert", lambda _msg: False)
+
+    cfg = Settings(storage_backend="local", local_data_dir=tmp_path)
+    res = ingest_jobs.run_daily_ingestion(logical_date="2026-12-16", cfg=cfg)
+
+    assert res["valid_total"] == 1
+    assert res["counts_by_source"] == {"trudvsem": 0, "habr_career": 1}
+    assert "trudvsem" in res["failed_sources"]
+    assert "habr_career" in res["bronze_paths"]
