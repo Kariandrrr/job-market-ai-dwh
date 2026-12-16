@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from job_dwh.clients.alerts import send_telegram_alert
 from job_dwh.clients.habr_career import fetch_habr_vacancies
 from job_dwh.clients.s3 import ObjectStorage
+from job_dwh.clients.trudvsem import fetch_trudvsem_vacancies
 from job_dwh.config import DEFAULT_SEARCH_QUERIES, Settings, settings
 from job_dwh.contracts.vacancy_raw import BRONZE_ARROW_SCHEMA, RecordSource, VacancyBronzeRecord
 from job_dwh.quarantine.writer import QuarantineBuffer
@@ -39,16 +40,23 @@ def _validate_batch(
     return valid_rows
 
 
-def fetch_for_source(
-    source: RecordSource, queries: tuple[str, ...], logical_date: str, max_per_query: int
+def _fetch_for_source(
+    source: RecordSource,
+    queries: tuple[str, ...],
+    logical_date: str,
+    max_per_query: int,
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     if source == "trudvsem":
-        return fetch_habr_vacancies(
-            queries=queries, logical_date=logical_date, max_per_query=max_per_query
+        return fetch_trudvsem_vacancies(
+            queries=queries,
+            logical_date=logical_date,
+            max_per_query=max_per_query,
         )
     if source == "habr_career":
         return fetch_habr_vacancies(
-            queries=queries, logical_date=logical_date, max_per_query=min(max_per_query, 25)
+            queries=queries,
+            logical_date=logical_date,
+            max_per_query=min(max_per_query, 25),
         )
     raise ValueError(f"Unsupported source: {source}")
 
@@ -80,7 +88,7 @@ def run_daily_ingestion(
     for source in sources:
         print(f"[{dt}] Fetching source='{source}' across {len(queries)} queries...")
         try:
-            candidates = fetch_for_source(
+            candidates = _fetch_for_source(
                 source=source,
                 queries=queries,
                 logical_date=dt,
