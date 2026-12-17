@@ -1,8 +1,8 @@
 name: Nightly Bronze Ingestion
 
 on:
-  schedule:
-    - cron: "15 0 * * *"
+  #  schedule:
+  #    - cron: "15 0 * * *"
   workflow_dispatch:
     inputs:
       logical_date:
