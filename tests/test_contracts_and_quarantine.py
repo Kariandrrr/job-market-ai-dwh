@@ -149,6 +149,8 @@ def test_bulkhead_isolates_geo_blocked_source_and_saves_healthy_source(
 
     from job_dwh.ingestion import ingest_jobs
 
+    sent_alerts: list[str] = []
+
     def fake_fetch(
         source: str,
         queries: tuple[str, ...],
@@ -161,12 +163,89 @@ def test_bulkhead_isolates_geo_blocked_source_and_saves_healthy_source(
         return [(good, good)]
 
     monkeypatch.setattr(ingest_jobs, "_fetch_for_source", fake_fetch)
-    monkeypatch.setattr(ingest_jobs, "send_telegram_alert", lambda _msg: False)
+    monkeypatch.setattr(
+        ingest_jobs,
+        "send_telegram_alert",
+        lambda msg, cfg=None: sent_alerts.append(msg) or True,
+    )
 
     cfg = Settings(storage_backend="local", local_data_dir=tmp_path)
-    res = ingest_jobs.run_daily_ingestion(logical_date="2026-12-16", cfg=cfg)
+    res = ingest_jobs.run_daily_ingestion(logical_date="2026-12-17", cfg=cfg)
 
     assert res["valid_total"] == 1
+    assert res["is_degraded"] is True
+    assert res["missing_sources"] == ["trudvsem"]
     assert res["counts_by_source"] == {"trudvsem": 0, "habr_career": 1}
     assert "trudvsem" in res["failed_sources"]
     assert "habr_career" in res["bronze_paths"]
+    assert len(sent_alerts) == 1
+    assert "⚠️ [job-market-dwh] DEGRADED INGESTION" in sent_alerts[0]
+    assert "--dt 2026-12-17 --sources trudvsem" in sent_alerts[0]
+
+
+def test_silent_empty_source_triggers_degraded_alert(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from job_dwh.ingestion import ingest_jobs
+
+    sent_alerts: list[str] = []
+
+    def fake_fetch(
+        source: str,
+        queries: tuple[str, ...],
+        logical_date: str,
+        max_per_query: int,
+    ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        if source == "trudvsem":
+            return []  # HTTP 200 OK, but 0 items!
+        good = _sample_valid_dict(logical_date=logical_date)
+        return [(good, good)]
+
+    monkeypatch.setattr(ingest_jobs, "_fetch_for_source", fake_fetch)
+    monkeypatch.setattr(
+        ingest_jobs,
+        "send_telegram_alert",
+        lambda msg, cfg=None: sent_alerts.append(msg) or True,
+    )
+
+    cfg = Settings(storage_backend="local", local_data_dir=tmp_path)
+    res = ingest_jobs.run_daily_ingestion(logical_date="2026-12-17", cfg=cfg)
+
+    assert res["is_degraded"] is True
+    assert res["empty_sources"] == ["trudvsem"]
+    assert res["missing_sources"] == ["trudvsem"]
+    assert len(sent_alerts) == 1
+    assert "пустой ответ API / 0 валидных вакансий" in sent_alerts[0]
+
+
+def test_yc_handler_routes_custom_sources_and_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from job_dwh.ingestion import yc_handler
+
+    captured: dict[str, Any] = {}
+
+    def fake_run(
+        logical_date: str | None = None,
+        sources: tuple[str, ...] = (),
+        max_per_query: int = 50,
+    ) -> dict[str, Any]:
+        captured["logical_date"] = logical_date
+        captured["sources"] = sources
+        captured["max_per_query"] = max_per_query
+        return {"valid_total": 42}
+
+    monkeypatch.setattr(yc_handler, "run_daily_ingestion", fake_run)
+
+    resp = yc_handler.handler(
+        {"logical_date": "2026-12-17", "sources": ["trudvsem"], "max_per_query": 25},
+        context=None,
+    )
+    assert resp["statusCode"] == 200
+    assert resp["body"]["valid_total"] == 42
+    assert captured == {
+        "logical_date": "2026-12-17",
+        "sources": ("trudvsem",),
+        "max_per_query": 25,
+    }
