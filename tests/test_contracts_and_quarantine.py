@@ -249,3 +249,34 @@ def test_yc_handler_routes_custom_sources_and_date(
         "sources": ("trudvsem",),
         "max_per_query": 25,
     }
+
+
+def test_bronze_sla_monitor_detects_missing_source_partition(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from job_dwh.ingestion import sla_check
+
+    cfg = Settings(storage_backend="local", local_data_dir=tmp_path)
+    store = ObjectStorage(cfg=cfg)
+    row = VacancyBronzeRecord.model_validate(_sample_valid_dict(logical_date="2026-12-19"))
+    store.put_parquet(
+        "bronze/vacancies/dt=2026-12-19/source=habr_career/part-000.parquet",
+        rows=[row.model_dump()],
+        schema=BRONZE_ARROW_SCHEMA,
+    )
+
+    sent_alerts: list[str] = []
+    monkeypatch.setattr(
+        sla_check,
+        "send_telegram_alert",
+        lambda msg, cfg=None: sent_alerts.append(msg) or True,
+    )
+
+    res = sla_check.check_bronze_sla(logical_date="2026-12-19", cfg=cfg)
+    assert res["sla_ok"] is False
+    assert res["counts_by_source"] == {"trudvsem": 0, "habr_career": 1}
+    assert res["missing_sources"] == ["trudvsem"]
+    assert len(sent_alerts) == 1
+    assert "Bronze SLA BREACH (2026-12-19)" in sent_alerts[0]
+    assert "trudvsem: MISSING in S3" in sent_alerts[0]
