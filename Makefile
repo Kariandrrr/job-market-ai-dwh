@@ -1,4 +1,4 @@
-.PHONY: install install-lakehouse lint test ingest-dry ingest silver silver-all iceberg-inspect
+.PHONY: install install-lakehouse lint test ingest-dry ingest yc-zip silver silver-all iceberg-inspect
 
 install:
 	uv sync --dev
@@ -7,7 +7,7 @@ install-lakehouse:
 	uv sync --dev --extra lakehouse
 
 lint:
-	uv run ruff check src tests
+	uv run ruff check src tests scripts
 
 test:
 	uv run pytest -v
@@ -18,11 +18,14 @@ ingest-dry:
 ingest:
 	uv run python -m job_dwh.ingestion.ingest_jobs
 
+yc-zip:
+	uv run python scripts/build_yc_zip.py
+
 silver:
-	uv run python -m job_dwh.lakehouse.bronze_to_silver
+	uv run --extra lakehouse python -m job_dwh.lakehouse.bronze_to_silver
 
 silver-all:
-	uv run python -m job_dwh.lakehouse.bronze_to_silver --all-dates
+	uv run --extra lakehouse python -m job_dwh.lakehouse.bronze_to_silver --all-dates
 
 iceberg-inspect:
-	uv run python -m job_dwh.lakehouse.maintenance
+	uv run --extra lakehouse python -m job_dwh.lakehouse.maintenance

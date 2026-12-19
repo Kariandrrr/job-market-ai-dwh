@@ -5,13 +5,13 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
-from job_dwh.clients.alerts import send_telegram_alert
+from job_dwh.clients.alerts import emit_github_warning, send_telegram_alert
 from job_dwh.clients.habr_career import fetch_habr_vacancies
 from job_dwh.clients.s3 import ObjectStorage
 from job_dwh.clients.trudvsem import fetch_trudvsem_vacancies
 from job_dwh.config import DEFAULT_SEARCH_QUERIES, Settings, settings
 from job_dwh.contracts.vacancy_raw import BRONZE_ARROW_SCHEMA, RecordSource, VacancyBronzeRecord
-from job_dwh.quarantine.writer import QuarantineBuffer
+from job_dwh.quarantine.writer import QuarantineBuffer, QuarantineThresholdExceeded
 
 AVAILABLE_SOURCES: tuple[RecordSource, ...] = ("trudvsem", "habr_career")
 
@@ -61,6 +61,49 @@ def _fetch_for_source(
     raise ValueError(f"Unsupported source: {source}")
 
 
+def _build_alert_message(
+    dt: str,
+    sources: tuple[RecordSource, ...],
+    counts_by_source: dict[str, int],
+    failed_sources: dict[str, str],
+    missing_sources: list[str],
+    quarantine: QuarantineBuffer,
+    warn_quarantine: bool,
+) -> tuple[str, bool]:
+    """Format a structured operational message and return `(text, is_degraded)`."""
+    is_degraded = bool(missing_sources) or warn_quarantine
+
+    header = (
+        f"⚠️ [job-market-dwh] DEGRADED INGESTION ({dt})"
+        if is_degraded
+        else f"✅ [job-market-dwh] Ingestion OK ({dt})"
+    )
+
+    lines = [header]
+    for src in sources:
+        cnt = counts_by_source.get(src, 0)
+        if src in failed_sources:
+            lines.append(f"• {src}: 0 rows ❌ ({failed_sources[src]})")
+        elif cnt == 0:
+            lines.append(f"• {src}: 0 rows ⚠️ (empty API response / 0 valid vacancies)")
+        else:
+            lines.append(f"• {src}: {cnt} rows ✓")
+
+    lines.append(
+        f"Total valid: {quarantine.valid_count} | "
+        f"In quarantine: {quarantine.rejected_count} ({quarantine.error_rate:.1%})"
+    )
+
+    if missing_sources:
+        srcs_arg = " ".join(missing_sources)
+        lines.append(
+            "Backfill missing source from RU IP:\n"
+            f"uv run python -m job_dwh.ingestion.ingest_jobs --dt {dt} --sources {srcs_arg}"
+        )
+
+    return "\n".join(lines), is_degraded
+
+
 def run_daily_ingestion(
     logical_date: str | None = None,
     sources: tuple[RecordSource, ...] = AVAILABLE_SOURCES,
@@ -70,7 +113,11 @@ def run_daily_ingestion(
 ) -> dict[str, Any]:
     """Idempotent daily ingestion into Bronze Parquet + Quarantine JSONL.
 
-    Safe to re-run for the same `logical_date`: deterministic object keys are overwritten.
+    Alerts on 4 distinct operational conditions:
+    1. Network/HTTP failure of any individual source (Bulkhead isolation + degraded alert).
+    2. Silent zero-row anomaly when an API returns HTTP 200 OK but 0 valid vacancies.
+    3. Elevated quarantine rate (> warn_rate, e.g. 5%).
+    4. Critical failure (all sources down OR quarantine > fail_rate, e.g. 30%).
     """
     dt = logical_date or date.today().isoformat()
     storage = ObjectStorage(cfg=cfg)
@@ -84,6 +131,7 @@ def run_daily_ingestion(
     written_paths: dict[str, str] = {}
     counts_by_source: dict[str, int] = {}
     failed_sources: dict[str, str] = {}
+    empty_sources: list[str] = []
 
     for source in sources:
         print(f"[{dt}] Fetching source='{source}' across {len(queries)} queries...")
@@ -113,7 +161,8 @@ def run_daily_ingestion(
             written_paths[source] = uri
             print(f"  ✓ Stored {len(valid_rows)} valid '{source}' rows -> {uri}")
         else:
-            print(f"  ! Zero valid rows returned for '{source}'")
+            empty_sources.append(source)
+            print(f"  ⚠ Zero valid rows returned for '{source}'!")
 
     # Persist quarantined records BEFORE tripping the circuit breaker so forensic logs survive
     quarantine_uri: str | None = None
@@ -129,32 +178,55 @@ def run_daily_ingestion(
             f"({quarantine.error_rate:.1%}) -> {quarantine_uri}"
         )
 
-    if len(failed_sources) == len(sources):
-        alert_msg = f"🚨 [job-market-dwh] All sources failed on {dt}: {failed_sources}"
-        send_telegram_alert(alert_msg)
+    missing_sources = [src for src in sources if counts_by_source.get(src, 0) == 0]
+
+    if len(missing_sources) == len(sources) and quarantine.rejected_count == 0:
+        alert_msg = (
+            f"🚨 [job-market-dwh] CRITICAL: 0 rows from all sources on {dt}!\n"
+            f"Errors: {failed_sources or 'empty API response'}"
+        )
+        emit_github_warning("All Sources Empty or Failed", alert_msg)
+        send_telegram_alert(alert_msg, cfg=cfg)
         raise RuntimeError(alert_msg)
 
-    warn_triggered = quarantine.check_circuit_breaker()
+    try:
+        warn_triggered = quarantine.check_circuit_breaker()
+    except QuarantineThresholdExceeded as exc:
+        alert_msg = (
+            f"🚨 [job-market-dwh] CIRCUIT BREAKER TRIPPED ({dt}): {exc}\n"
+            f"Forensic log saved to: {quarantine_uri}"
+        )
+        emit_github_warning("Quarantine Circuit Breaker", alert_msg)
+        send_telegram_alert(alert_msg, cfg=cfg)
+        raise
 
-    summary = (
-        f"[job-market-dwh] Ingestion {dt} finished: "
-        f"valid={quarantine.valid_count} ({counts_by_source}), "
-        f"quarantined={quarantine.rejected_count} ({quarantine.error_rate:.1%})"
+    alert_text, is_degraded = _build_alert_message(
+        dt=dt,
+        sources=sources,
+        counts_by_source=counts_by_source,
+        failed_sources=failed_sources,
+        missing_sources=missing_sources,
+        quarantine=quarantine,
+        warn_quarantine=warn_triggered,
     )
-    if failed_sources:
-        summary += f" | degraded_sources={list(failed_sources.keys())}"
-    print(summary)
+    print(alert_text)
 
-    if warn_triggered:
-        send_telegram_alert(f"⚠️ High quarantine rate: {summary}")
-    else:
-        send_telegram_alert(f"✅ {summary}")
+    if missing_sources:
+        emit_github_warning(
+            "Missing Source Data",
+            f"Missing data on {dt} for sources: {', '.join(missing_sources)}",
+        )
+
+    send_telegram_alert(alert_text, cfg=cfg)
 
     return {
         "logical_date": dt,
         "valid_total": quarantine.valid_count,
         "counts_by_source": counts_by_source,
         "failed_sources": failed_sources,
+        "empty_sources": empty_sources,
+        "missing_sources": missing_sources,
+        "is_degraded": is_degraded,
         "quarantined_total": quarantine.rejected_count,
         "error_rate": quarantine.error_rate,
         "bronze_paths": written_paths,

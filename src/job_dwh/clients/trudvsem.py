@@ -6,7 +6,10 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 
 from job_dwh.config import settings
 
-TRUDVSEM_BASE_URL = "http://opendata.trudvsem.ru/api/v1/vacancies"
+TRUDVSEM_URLS: tuple[str, ...] = (
+    "https://opendata.trudvsem.ru/api/v1/vacancies",
+    "http://opendata.trudvsem.ru/api/v1/vacancies",
+)
 _SKILL_SPLIT_RE = re.compile(r"[,;•\n]+")
 
 
@@ -20,14 +23,21 @@ def _is_retryable_error(exc: BaseException) -> bool:
 
 @retry(
     retry=retry_if_exception(_is_retryable_error),
-    wait=wait_exponential(multiplier=1, min=1, max=15),
-    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=1, min=1, max=6),
+    stop=stop_after_attempt(2),
     reraise=True,
 )
 def _get_json(client: httpx.Client, params: dict[str, Any]) -> dict[str, Any]:
-    resp = client.get(TRUDVSEM_BASE_URL, params=params)
-    resp.raise_for_status()
-    return resp.json()
+    last_exc: Exception | None = None
+    for url in TRUDVSEM_URLS:
+        try:
+            resp = client.get(url, params=params)
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPError as exc:
+            last_exc = exc
+    assert last_exc is not None
+    raise last_exc
 
 
 def _normalize_trudvsem_item(raw_vac: dict[str, Any], logical_date: str) -> dict[str, Any]:
@@ -100,7 +110,11 @@ def fetch_trudvsem_vacancies(
     collected: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
     headers = {"User-Agent": settings.user_agent, "Accept": "application/json"}
 
-    with httpx.Client(headers=headers, timeout=settings.http_timeout_sec) as client:
+    with httpx.Client(
+        headers=headers,
+        timeout=settings.http_timeout_sec,
+        trust_env=False,
+    ) as client:
         for query in queries:
             offset = 0
             fetched_for_query = 0
