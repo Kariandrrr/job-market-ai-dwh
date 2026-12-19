@@ -1,3 +1,7 @@
+"""Unit tests for Stage 1 Bronze contracts, Quarantine circuit breaker, Bulkhead isolation,
+serverless entrypoint routing, and the S3 Data Freshness SLA monitor.
+"""
+
 import json
 from pathlib import Path
 from typing import Any
@@ -18,16 +22,17 @@ from job_dwh.quarantine.writer import QuarantineBuffer, QuarantineThresholdExcee
 
 
 def _sample_valid_dict(**overrides: Any) -> dict[str, Any]:
+    """Build a minimal valid Bronze vacancy payload with optional field overrides."""
     base: dict[str, Any] = {
         "record_source": "habr_career",
         "source_vacancy_id": "1000169941",
         "url": "https://career.habr.com/vacancies/1000169941",
         "title": "Data Engineer (DWH)",
         "employer_id": "1000121804",
-        "employer_name": "Ви.Тех",
+        "employer_name": "ViTech Analytics",
         "employer_inn": None,
         "employer_accredited_it": True,
-        "location_name": "Москва",
+        "location_name": "Moscow",
         "is_remote_declared": True,
         "employment_type": "full_time",
         "schedule_type": "remote",
@@ -38,7 +43,9 @@ def _sample_valid_dict(**overrides: Any) -> dict[str, Any]:
         "salary_currency": "rur",
         "salary_is_gross": False,
         "skills_raw": ["SQL", "ClickHouse", "sql", "dbt"],
-        "description_raw": "<p>Строим хранилище данных на <b>ClickHouse</b> и dbt.</p>",
+        "description_raw": (
+            "<p>Building an analytical data warehouse on <b>ClickHouse</b> and dbt.</p>"
+        ),
         "published_at": "2026-11-27T11:02:21+03:00",
         "is_archived": False,
         "logical_date": "2026-11-29",
@@ -48,27 +55,32 @@ def _sample_valid_dict(**overrides: Any) -> dict[str, Any]:
 
 
 def test_html_cleaning_and_deterministic_sha256() -> None:
-    html_a = "<p>Ищем <strong>Data Engineer</strong> &amp; DWH разработчика!</p>"
-    html_b = "  ищем   data engineer & DWH разработчика! \n\t "
+    """Verify HTML stripping and case/whitespace-insensitive SHA-256 hashing."""
+    html_a = "<p>Hiring a <strong>Data Engineer</strong> &amp; DWH developer!</p>"
+    html_b = "  hiring a   data engineer & DWH developer! \n\t "
 
     clean_a = clean_html_text(html_a)
     clean_b = clean_html_text(html_b)
 
-    assert clean_a == "Ищем Data Engineer & DWH разработчика!"
+    assert clean_a == "Hiring a Data Engineer & DWH developer!"
     assert compute_text_sha256(clean_a) == compute_text_sha256(clean_b)
 
 
 def test_valid_contract_normalizes_currency_and_skills() -> None:
+    """Verify currency normalization (RUR -> RUB), skill deduplication, and UTC awareness."""
     record = VacancyBronzeRecord.model_validate(_sample_valid_dict())
 
     assert record.salary_currency == "RUB"
     assert record.skills_raw == ["SQL", "ClickHouse", "dbt"]
-    assert record.description_clean == "Строим хранилище данных на ClickHouse и dbt."
+    assert (
+        record.description_clean == "Building an analytical data warehouse on ClickHouse and dbt."
+    )
     assert len(record.description_hash) == 64
     assert record.published_at.tzinfo is not None
 
 
 def test_inverted_salary_and_short_description_route_to_quarantine() -> None:
+    """Verify invalid records are diverted to Quarantine JSONL without dropping valid rows."""
     q = QuarantineBuffer(stage="ingestion", logical_date="2026-11-29", fail_rate=0.80)
 
     good = _sample_valid_dict(source_vacancy_id="1")
@@ -79,7 +91,7 @@ def test_inverted_salary_and_short_description_route_to_quarantine() -> None:
     )
     bad_desc = _sample_valid_dict(
         source_vacancy_id="3",
-        description_raw="<p>Коротко</p>",
+        description_raw="<p>Too short</p>",
     )
 
     candidates = [(good, good), (bad_salary, bad_salary), (bad_desc, bad_desc)]
@@ -98,6 +110,7 @@ def test_inverted_salary_and_short_description_route_to_quarantine() -> None:
 
 
 def test_circuit_breaker_trips_above_fail_rate() -> None:
+    """Verify QuarantineBuffer raises QuarantineThresholdExceeded when error_rate > fail_rate."""
     q = QuarantineBuffer(stage="ingestion", logical_date="2026-11-29", fail_rate=0.30)
     q.mark_valid()
     q.add_rejected("trudvsem", {"id": "bad-1"}, "missing title", source_vacancy_id="bad-1")
@@ -108,6 +121,7 @@ def test_circuit_breaker_trips_above_fail_rate() -> None:
 
 
 def test_local_parquet_storage_roundtrip(tmp_path: Path) -> None:
+    """Verify Parquet serialization strictly preserves BRONZE_ARROW_SCHEMA."""
     cfg = Settings(storage_backend="local", local_data_dir=tmp_path)
     storage = ObjectStorage(cfg=cfg)
 
@@ -124,6 +138,7 @@ def test_local_parquet_storage_roundtrip(tmp_path: Path) -> None:
 def test_settings_loads_env_and_fails_fast_on_incomplete_s3(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Verify Settings rejects placeholder S3 credentials when STORAGE_BACKEND='s3'."""
     monkeypatch.setenv("STORAGE_BACKEND", "s3")
     monkeypatch.setenv("S3_BUCKET", "your_bucket_name")
     monkeypatch.setenv("S3_ACCESS_KEY", "")
@@ -145,6 +160,7 @@ def test_bulkhead_isolates_geo_blocked_source_and_saves_healthy_source(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Verify HTTP timeout on one source is isolated via Bulkhead and sends a degraded alert."""
     import httpx
 
     from job_dwh.ingestion import ingest_jobs
@@ -187,6 +203,7 @@ def test_silent_empty_source_triggers_degraded_alert(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Verify HTTP 200 OK with zero valid rows triggers a degraded completeness alert."""
     from job_dwh.ingestion import ingest_jobs
 
     sent_alerts: list[str] = []
@@ -198,7 +215,7 @@ def test_silent_empty_source_triggers_degraded_alert(
         max_per_query: int,
     ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
         if source == "trudvsem":
-            return []  # HTTP 200 OK, but 0 items!
+            return []  # HTTP 200 OK, but 0 items returned
         good = _sample_valid_dict(logical_date=logical_date)
         return [(good, good)]
 
@@ -216,12 +233,13 @@ def test_silent_empty_source_triggers_degraded_alert(
     assert res["empty_sources"] == ["trudvsem"]
     assert res["missing_sources"] == ["trudvsem"]
     assert len(sent_alerts) == 1
-    assert "пустой ответ API / 0 валидных вакансий" in sent_alerts[0]
+    assert "empty API response / 0 valid vacancies" in sent_alerts[0]
 
 
 def test_yc_handler_routes_custom_sources_and_date(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Verify Yandex Cloud handler parses JSON event arguments into run_daily_ingestion."""
     from job_dwh.ingestion import yc_handler
 
     captured: dict[str, Any] = {}
@@ -255,6 +273,7 @@ def test_bronze_sla_monitor_detects_missing_source_partition(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Verify Dead Man's Switch SLA monitor flags missing S3/local source partitions."""
     from job_dwh.ingestion import sla_check
 
     cfg = Settings(storage_backend="local", local_data_dir=tmp_path)
