@@ -58,8 +58,8 @@ def _count_parquet_rows(key: str, cfg: Settings) -> int | None:
 
 def check_bronze_sla(
     logical_date: str | None = None,
-    expected_resources: tuple[RecordSource, ...] = AVAILABLE_SOURCES,
-    quite_when_ok: bool = False,
+    expected_sources: tuple[RecordSource, ...] = DEFAULT_SOURCES,
+    quiet_when_ok: bool = False,
     cfg: Settings = settings,
 ) -> dict[str, Any]:
     dt = logical_date or datetime.now(MSK_TZ).date().isoformat()
@@ -67,7 +67,7 @@ def check_bronze_sla(
     counts: dict[str, int] = {}
     missing: list[str] = []
 
-    for src in expected_resources:
+    for src in expected_sources:
         key = f"bronze/vacancies/dt={dt}/source={src}/part-000.parquet"
         row_count = _count_parquet_rows(key=key, cfg=cfg)
         if row_count is None or row_count == 0:
@@ -84,7 +84,7 @@ def check_bronze_sla(
     )
 
     lines = [header]
-    for src in expected_resources:
+    for src in expected_sources:
         cnt = counts[src]
         if cnt > 0:
             lines.append(f"• {src}: {cnt} rows in S3 ✓")
@@ -107,7 +107,7 @@ def check_bronze_sla(
             f"Missing S3 partitions on {dt}: {', '.join(missing)}",
         )
 
-    if not (sla_ok and quite_when_ok):
+    if not (sla_ok and quiet_when_ok):
         send_telegram_alert(message, cfg=cfg)
 
     return {
@@ -151,8 +151,8 @@ if __name__ == "__main__":
     args = _parse_args()
     res = check_bronze_sla(
         logical_date=args.dt,
-        expected_resources=tuple(args.sources),
-        quite_when_ok=args.quiet_when_ok,
+        expected_sources=tuple(args.sources),
+        quiet_when_ok=args.quiet_when_ok,
     )
     if args.fail_on_missing and not res["sla_ok"]:
         raise SystemExit(1)
