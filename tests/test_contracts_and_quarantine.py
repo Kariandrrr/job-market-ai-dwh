@@ -186,7 +186,11 @@ def test_bulkhead_isolates_geo_blocked_source_and_saves_healthy_source(
     )
 
     cfg = Settings(storage_backend="local", local_data_dir=tmp_path)
-    res = ingest_jobs.run_daily_ingestion(logical_date="2026-12-17", cfg=cfg)
+    res = ingest_jobs.run_daily_ingestion(
+        logical_date="2026-12-17",
+        sources=("trudvsem", "habr_career"),
+        cfg=cfg,
+    )
 
     assert res["valid_total"] == 1
     assert res["is_degraded"] is True
@@ -227,7 +231,11 @@ def test_silent_empty_source_triggers_degraded_alert(
     )
 
     cfg = Settings(storage_backend="local", local_data_dir=tmp_path)
-    res = ingest_jobs.run_daily_ingestion(logical_date="2026-12-17", cfg=cfg)
+    res = ingest_jobs.run_daily_ingestion(
+        logical_date="2026-12-17",
+        sources=("trudvsem", "habr_career"),
+        cfg=cfg,
+    )
 
     assert res["is_degraded"] is True
     assert res["empty_sources"] == ["trudvsem"]
@@ -294,8 +302,55 @@ def test_bronze_sla_monitor_detects_missing_source_partition(
 
     res = sla_check.check_bronze_sla(logical_date="2026-12-19", cfg=cfg)
     assert res["sla_ok"] is False
-    assert res["counts_by_source"] == {"trudvsem": 0, "habr_career": 1}
-    assert res["missing_sources"] == ["trudvsem"]
+    assert res["counts_by_source"] == {"habr_career": 1, "getmatch": 0}
+    assert res["missing_sources"] == ["getmatch"]
     assert len(sent_alerts) == 1
     assert "Bronze SLA BREACH (2026-12-19)" in sent_alerts[0]
-    assert "trudvsem: MISSING in S3" in sent_alerts[0]
+    assert "getmatch: MISSING in S3" in sent_alerts[0]
+
+
+def test_getmatch_offer_normalization_and_contract() -> None:
+    """Verify GetMatch JSON payload maps cleanly into a valid VacancyBronzeRecord."""
+    from job_dwh.clients.getmatch import normalize_getmatch_offer
+
+    raw_offer: dict[str, Any] = {
+        "id": 34505,
+        "position": "Data Warehouse Developer",
+        "url": "/vacancies/34505-dwh-developer",
+        "published_at": "2026-12-21T09:10:24.875246",
+        "is_active": True,
+        "salary_hidden": False,
+        "salary_display_from": 140000,
+        "salary_display_to": 200000,
+        "salary_currency": "RUB",
+        "salary_taxes": "net",
+        "seniority": "middle",
+        "company": {
+            "id": None,
+            "name": "SberTech",
+            "url": "/companies/GNRXrNQz-sber",
+        },
+        "location_requirements": [
+            {"city": "Moscow", "format": "remote", "exclude": False},
+        ],
+        "skills_objects": [
+            {"name": "SQL"},
+            {"name": "Greenplum"},
+            {"name": "PySpark"},
+        ],
+        "description": (
+            "<h2>About the role</h2><p>Designing analytical data marts and ETL pipelines.</p>"
+        ),
+    }
+
+    mapped = normalize_getmatch_offer(raw_offer, logical_date="2026-12-21")
+    record = VacancyBronzeRecord.model_validate(mapped)
+
+    assert record.record_source == "getmatch"
+    assert record.source_vacancy_id == "34505"
+    assert record.employer_id == "GNRXrNQz-sber"
+    assert record.is_remote_declared is True
+    assert record.qualification_declared == "middle"
+    assert record.salary_from == 140000.0
+    assert record.salary_is_gross is False
+    assert record.skills_raw == ["SQL", "Greenplum", "PySpark"]

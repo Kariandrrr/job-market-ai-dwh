@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from job_dwh.ingestion.ingest_jobs import AVAILABLE_SOURCES, run_daily_ingestion
+from job_dwh.ingestion.ingest_jobs import DEFAULT_SOURCES, run_daily_ingestion
 
 MSK_TZ = ZoneInfo("Europe/Moscow")
 
@@ -36,7 +36,7 @@ def handler(event: dict[str, Any] | None, context: Any) -> dict[str, Any]:
     logical_date: str = payload.get("logical_date") or datetime.now(MSK_TZ).date().isoformat()
 
     raw_sources = payload.get("sources")
-    sources = tuple(raw_sources) if raw_sources else AVAILABLE_SOURCES
+    sources = tuple(raw_sources) if raw_sources else DEFAULT_SOURCES
     max_per_query = int(payload.get("max_per_query", 50))
 
     result = run_daily_ingestion(

@@ -6,6 +6,7 @@ import httpx
 from pydantic import ValidationError
 
 from job_dwh.clients.alerts import emit_github_warning, send_telegram_alert
+from job_dwh.clients.getmatch import fetch_getmatch_vacancies
 from job_dwh.clients.habr_career import fetch_habr_vacancies
 from job_dwh.clients.s3 import ObjectStorage
 from job_dwh.clients.trudvsem import fetch_trudvsem_vacancies
@@ -13,7 +14,10 @@ from job_dwh.config import DEFAULT_SEARCH_QUERIES, Settings, settings
 from job_dwh.contracts.vacancy_raw import BRONZE_ARROW_SCHEMA, RecordSource, VacancyBronzeRecord
 from job_dwh.quarantine.writer import QuarantineBuffer, QuarantineThresholdExceeded
 
-AVAILABLE_SOURCES: tuple[RecordSource, ...] = ("trudvsem", "habr_career")
+# Default cloud-friendly active pair (zero geo-blocking from CI runners).
+# `trudvsem` remains supported via `--sources trudvsem` and in historical S3/Iceberg partitions.
+DEFAULT_SOURCES: tuple[RecordSource, ...] = ("habr_career", "getmatch")
+AVAILABLE_SOURCES: tuple[RecordSource, ...] = ("habr_career", "getmatch", "trudvsem")
 
 
 def _validate_batch(
@@ -46,18 +50,25 @@ def _fetch_for_source(
     logical_date: str,
     max_per_query: int,
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    if source == "trudvsem":
-        return fetch_trudvsem_vacancies(
-            queries=queries,
-            logical_date=logical_date,
-            max_per_query=max_per_query,
-        )
     if source == "habr_career":
         return fetch_habr_vacancies(
             queries=queries,
             logical_date=logical_date,
             max_per_query=min(max_per_query, 25),
         )
+    if source == "getmatch":
+        return fetch_getmatch_vacancies(
+            queries=queries,
+            logical_date=logical_date,
+            max_per_query=min(max_per_query * 2, 10),
+        )
+    if source == "trudvsem":
+        return fetch_trudvsem_vacancies(
+            queries=queries,
+            logical_date=logical_date,
+            max_per_query=max_per_query,
+        )
+
     raise ValueError(f"Unsupported source: {source}")
 
 
@@ -247,7 +258,7 @@ def _parse_args() -> argparse.Namespace:
         "--sources",
         nargs="+",
         choices=AVAILABLE_SOURCES,
-        default=list(AVAILABLE_SOURCES),
+        default=list(DEFAULT_SOURCES),
         help="Sources to ingest",
     )
     parser.add_argument(

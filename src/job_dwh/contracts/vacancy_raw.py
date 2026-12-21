@@ -2,19 +2,18 @@ import hashlib
 import html
 import re
 from datetime import UTC, datetime
-from typing import ClassVar, Literal
+from typing import Literal
 
 import pyarrow as pa
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-RecordSource = Literal["trudvsem", "habr_career"]
+RecordSource = Literal["trudvsem", "habr_career", "getmatch"]
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WHITESPACE_RE = re.compile(r"\s+")
 
 
 def clean_html_text(raw: str) -> str:
-    """Strip HTML tags, decode HTML entities, and normalize whitespace"""
     unescaped = html.unescape(raw)
     without_tags = _HTML_TAG_RE.sub(" ", unescaped)
     return _WHITESPACE_RE.sub(" ", without_tags).strip()
@@ -25,6 +24,12 @@ def compute_text_sha256(clean_text: str) -> str:
 
 
 class VacancyBronzeRecord(BaseModel):
+    """Shift-left data contract for raw vacancies before landing in Bronze S3.
+
+    Unifies heterogeneous job board payloads (Habr Career, GetMatch, and Rostrud Open API)
+    while preserving `record_source` and raw business keys for Data Vault 2.0.
+    """
+
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
     record_source: RecordSource
@@ -59,28 +64,13 @@ class VacancyBronzeRecord(BaseModel):
     logical_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     ingested_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
-    _CURRENCY_ALIASES: ClassVar[dict[str, str]] = {
-        "RUR": "RUB",
-        "RUB": "RUB",
-        "РУБ": "RUB",
-        "РУБ.": "RUB",
-        "USD": "USD",
-        "$": "USD",
-        "ДОЛЛАР": "USD",
-        "ДОЛЛАРОВ": "USD",
-        "EUR": "EUR",
-        "€": "EUR",
-        "ЕВРО": "EUR",
-        "EURO": "EUR",
-    }
-
     @field_validator("salary_currency")
     @classmethod
     def normalize_currency(cls, value: str | None) -> str | None:
         if value is None or not value.strip():
             return None
         upper = value.strip().upper()
-        return cls._CURRENCY_ALIASES.get(upper, upper)
+        return "RUB" if upper in {"RUR", "RUB", "РУБ", "РУБ."} else upper
 
     @field_validator("published_at", mode="before")
     @classmethod
@@ -88,8 +78,8 @@ class VacancyBronzeRecord(BaseModel):
         if isinstance(value, str):
             # Support ISO strings with +0300 / Z / date-only YYYY-MM-DD
             normalized = value.strip()
-            if "T" not in normalized and " " not in normalized:
-                dt = datetime.strptime(normalized, "%Y-%m-%d").replace(tzinfo=UTC)
+            if len(normalized) == 10:
+                dt = datetime.fromisoformat(normalized).replace(tzinfo=UTC)
             else:
                 dt = datetime.fromisoformat(normalized)
         elif isinstance(value, datetime):
@@ -131,7 +121,6 @@ class VacancyBronzeRecord(BaseModel):
         return self
 
 
-# Explicit PyArrow schema guarantees stable Parquet column types across daily partitions
 BRONZE_ARROW_SCHEMA = pa.schema(
     [
         pa.field("record_source", pa.string(), nullable=False),
