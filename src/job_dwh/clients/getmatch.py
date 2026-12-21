@@ -20,7 +20,6 @@ GETMATCH_LIST_URL = "https://getmatch.ru/api/offers"
 GETMATCH_DETAIL_URL = "https://getmatch.ru/api/offers/{offer_id}"
 GETMATCH_PUBLIC_BASE = "https://getmatch.ru"
 
-# Core Data / DWH / BI / Analytics terms used alongside caller search `queries`
 _CORE_DATA_TERMS_RE = re.compile(
     r"(data\s*engineer|dwh|analytics\s*engineer|bi[-\s/]|etl|elt|хранилищ|"
     r"инженер\s*данных|аналитик\s*данных|data\s*analyst|product\s*analyst|"
@@ -56,14 +55,14 @@ def _fetch_offers_page(client: httpx.Client, limit: int, offset: int) -> dict[st
     stop=stop_after_attempt(3),
     reraise=True,
 )
-def _fetch_offer_details(client: httpx.Client, offer_id: int | str) -> dict[str, Any]:
+def _fetch_offer_detail(client: httpx.Client, offer_id: int | str) -> dict[str, Any]:
     resp = client.get(GETMATCH_DETAIL_URL.format(offer_id=offer_id))
     resp.raise_for_status()
     return resp.json()
 
 
-def _match_queries(offer: dict[str, Any], queries: tuple[str, ...]) -> bool:
-    """Return true if an offer matches any target Data/DWH/Analytics search query"""
+def _matches_queries(offer: dict[str, Any], queries: tuple[str, ...]) -> bool:
+    """Return True if an offer matches any target Data/DWH/Analytics search query."""
     title = (offer.get("position") or "").strip()
     title_low = title.lower()
     skills_str = " ".join(
@@ -86,6 +85,7 @@ def _match_queries(offer: dict[str, Any], queries: tuple[str, ...]) -> bool:
 
 
 def _extract_employer_id(company: dict[str, Any]) -> str:
+    """Derive a stable business key for Hub_Employer from GetMatch company metadata."""
     if company.get("id") is not None:
         return str(company["id"])
     comp_url = str(company.get("url") or "").strip().rstrip("/")
@@ -100,7 +100,7 @@ def _extract_employer_id(company: dict[str, Any]) -> str:
 
 
 def normalize_getmatch_offer(raw_offer: dict[str, Any], logical_date: str) -> dict[str, Any]:
-    """Map a GetMatch offer JSON payload to the unified Bronze contract dictionary"""
+    """Map a GetMatch offer JSON payload to the unified Bronze contract dictionary."""
     offer_id = str(raw_offer.get("id") or "")
     rel_url = str(raw_offer.get("url") or f"/vacancies/{offer_id}")
     full_url = rel_url if rel_url.startswith("http") else f"{GETMATCH_PUBLIC_BASE}{rel_url}"
@@ -182,11 +182,18 @@ def normalize_getmatch_offer(raw_offer: dict[str, Any], logical_date: str) -> di
 
 
 def fetch_getmatch_vacancies(
-    queries: tuple[str, ...], logical_date: str, max_offers: int = 120
+    queries: tuple[str, ...],
+    logical_date: str,
+    max_per_query: int = 50,
+    max_offers: int | None = None,
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     """Scan GetMatch offers, filter Data/DWH/Analytics roles, and enrich via detail JSON."""
+    limit_offers = max_offers if max_offers is not None else max(max_per_query * 2, 10)
     collected: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
-    headers = {"User-Agent": settings.user_agent, "Accept": "application/json"}
+    headers = {
+        "User-Agent": settings.user_agent,
+        "Accept": "application/json",
+    }
 
     page_size = 100
     max_pages = 10
@@ -202,12 +209,12 @@ def fetch_getmatch_vacancies(
                 break
 
             for offer in offers:
-                if _match_queries(offer, queries):
+                if _matches_queries(offer, queries=queries):
                     matched_stubs.append(offer)
-                    if len(matched_stubs) >= max_offers:
+                    if len(matched_stubs) >= limit_offers:
                         break
 
-            if len(matched_stubs) >= max_offers or len(offers) < page_size:
+            if len(matched_stubs) >= limit_offers or len(offers) < page_size:
                 break
 
         for stub in matched_stubs:
@@ -218,11 +225,11 @@ def fetch_getmatch_vacancies(
             raw_full = stub
             try:
                 time.sleep(min(settings.habr_request_delay_sec, 0.2))
-                raw_full = _fetch_offer_details(client, offer_id=offer_id)
+                raw_full = _fetch_offer_detail(client, offer_id=offer_id)
             except httpx.HTTPError:
                 raw_full = stub
 
-            mapped = normalize_getmatch_offer(raw_full, logical_date)
+            mapped = normalize_getmatch_offer(raw_full, logical_date=logical_date)
             collected[offer_id] = (mapped, raw_full)
 
     return list(collected.values())
