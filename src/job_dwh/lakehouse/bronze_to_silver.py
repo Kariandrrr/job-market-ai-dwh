@@ -1,8 +1,7 @@
 """PySpark Bronze -> Silver transformation & ACID MERGE INTO Apache Iceberg.
 
-Key Data Engineering patterns demonstrated:
 1. Intra-batch deduplication with `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ingested_at DESC)`.
-2. Collision-safe SHA-256 Data Vault hash keys (`vacancy_hk`, `employer_hk`) & `record_hash_diff`
+2. Collision-safe SHA-256 Data Vaxult hash keys (`vacancy_hk`, `employer_hk`) & `record_hash_diff`
    using explicit `<NULL>` sentinels and `||` delimiters.
 3. Analytical salary standardization (Gross -> Net `-13%` NDFL, FX conversion to RUB).
 4. Conditional ACID `MERGE INTO` into two Iceberg v2 tables (`vacancies` + `vacancy_changes`),
