@@ -1,12 +1,9 @@
 """External Dead Man's Switch / Data Freshness SLA Monitor for S3 Bronze.
 
-1. `Yandex Cloud Functions` (`ru-central1`, Russian IP) can reach RF government portals
-   (`opendata.trudvsem.ru`), whereas outbound calls to `api.telegram.org` from Russian
-   cloud datacenters are blocked/throttled, AND a timed-out container (`JobExecutionTimeout`)
-   is killed before Python can send its own error alert.
-2. Running this lightweight S3 SLA check from `GitHub Actions` (after the scheduled
-   ingestion window) inspects physical Parquet partitions `dt=<YYYY-MM-DD>/source=<src>`
-   in Yandex Object Storage and reliably delivers the SLA alert to Telegram.
+Inspects physical Parquet partitions `dt=<YYYY-MM-DD>/source=<src>/part-000.parquet`
+in S3 (via Parquet footer metadata) after the scheduled ingestion window.
+In scheduled mode (`--quiet-when-ok`), stays silent on healthy days to avoid duplicate
+Telegram notifications and fires an alert ONLY on an actual SLA breach.
 """
 
 from __future__ import annotations
@@ -25,7 +22,7 @@ from botocore.exceptions import ClientError
 from job_dwh.clients.alerts import emit_github_warning, send_telegram_alert
 from job_dwh.config import Settings, settings
 from job_dwh.contracts.vacancy_raw import RecordSource
-from job_dwh.ingestion.ingest_jobs import AVAILABLE_SOURCES
+from job_dwh.ingestion.ingest_jobs import AVAILABLE_SOURCES, DEFAULT_SOURCES
 
 MSK_TZ = ZoneInfo("Europe/Moscow")
 
@@ -62,6 +59,7 @@ def _count_parquet_rows(key: str, cfg: Settings) -> int | None:
 def check_bronze_sla(
     logical_date: str | None = None,
     expected_resources: tuple[RecordSource, ...] = AVAILABLE_SOURCES,
+    quite_when_ok: bool = False,
     cfg: Settings = settings,
 ) -> dict[str, Any]:
     dt = logical_date or datetime.now(MSK_TZ).date().isoformat()
@@ -96,7 +94,7 @@ def check_bronze_sla(
     if missing:
         srcs_arg = " ".join(missing)
         lines.append(
-            "Backfill command (from RU IP):\n"
+            "Backfill command:\n"
             f"uv run python -m job_dwh.ingestion.ingest_jobs --dt {dt} --sources {srcs_arg}"
         )
 
@@ -109,7 +107,8 @@ def check_bronze_sla(
             f"Missing S3 partitions on {dt}: {', '.join(missing)}",
         )
 
-    send_telegram_alert(message, cfg=cfg)
+    if not (sla_ok and quite_when_ok):
+        send_telegram_alert(message, cfg=cfg)
 
     return {
         "logical_date": dt,
@@ -129,6 +128,18 @@ def _parse_args() -> argparse.Namespace:
         help="Logical date YYYY-MM-DD (defaults to today in Europe/Moscow)",
     )
     parser.add_argument(
+        "--sources",
+        nargs="+",
+        choices=AVAILABLE_SOURCES,
+        default=list(DEFAULT_SOURCES),
+        help="Expected sources in S3 (defaults to habr_career + getmatch)",
+    )
+    parser.add_argument(
+        "--quiet-when-ok",
+        action="store_true",
+        help="Send Telegram alert ONLY when an SLA breach is detected (Dead Man's Switch mode)",
+    )
+    parser.add_argument(
         "--fail-on-missing",
         action="store_true",
         help="Exit with code 1 if any source partition is missing",
@@ -138,6 +149,10 @@ def _parse_args() -> argparse.Namespace:
 
 if __name__ == "__main__":
     args = _parse_args()
-    res = check_bronze_sla(logical_date=args.dt)
+    res = check_bronze_sla(
+        logical_date=args.dt,
+        expected_resources=tuple(args.sources),
+        quite_when_ok=args.quiet_when_ok,
+    )
     if args.fail_on_missing and not res["sla_ok"]:
         raise SystemExit(1)
