@@ -62,6 +62,20 @@ class Settings(BaseSettings):
     fx_usd_rub: float = Field(default=100.0, gt=0)
     fx_eur_rub: float = Field(default=106.0, gt=0)
 
+    # AI Enrichment & Minimal API Embeddings
+    ai_provider: Literal["rule_based", "gigachat"] = "rule_based"
+    # "hash" builds deterministic 1024d vectors for 0 RUB; "gigachat" calls /api/v1/embeddings
+    embedding_provider: Literal["hash", "gigachat"] = "hash"
+    gigachat_credentials: str = Field(default="", repr=False)
+    gigachat_scope: str = "GIGACHAT_API_PERS"
+    gigachat_oauth_url: str = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+    gigachat_base_url: str = "https://api.giga.chat/v1"
+    gigachat_chat_model: str = "GigaChat-2"
+    gigachat_embedding_model: str = "Embeddings"
+    # Sber endpoints use Russian MinTsifry CA; False avoids cert errors on Linux out of the box
+    gigachat_verify_ssl: bool = False
+    ai_request_delay_sec: float = 0.5
+
     # HTTP & rate-limit settings
     http_timeout_sec: float = 20.0
     habr_request_delay_sec: float = 0.35
@@ -73,7 +87,7 @@ class Settings(BaseSettings):
 
     # Optional Telegram notifications (leave empty to disable)
     telegram_bot_token: str = Field(default="", repr=False)
-    telegram_chat_id: str = Field(default="", repr=False)
+    telegram_chat_id: str = ""
 
     @model_validator(mode="after")
     def validate_s3_settings_when_enabled(self) -> "Settings":
@@ -92,10 +106,17 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"STORAGE_BACKEND='s3' requires real values in .env / env for: {joined}"
                 )
+        if (
+            self.ai_provider == "gigachat" or self.embedding_provider == "gigachat"
+        ) and not self.gigachat_credentials.strip():
+            raise ValueError(
+                "AI_PROVIDER='gigachat' / EMBEDDING_PROVIDER='gigachat' requires "
+                "GIGACHAT_CREDENTIALS in .env / environment."
+            )
         return self
 
     def resolved_bronze_root(self) -> str:
-        """Return Spark-compatible URI to the root 'bronze/vacancies' prefix"""
+        """Return Spark-compatible URI to the root `bronze/vacancies` prefix."""
         if self.storage_backend == "s3":
             return f"s3a://{self.s3_bucket}/bronze/vacancies"
         return f"file://{(self.local_data_dir.resolve() / 'bronze' / 'vacancies')}"

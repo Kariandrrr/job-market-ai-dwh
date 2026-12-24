@@ -1,4 +1,4 @@
-.PHONY: install install-lakehouse lint test ingest-dry ingest yc-zip silver silver-all iceberg-inspect
+.PHONY: install install-lakehouse lint test ingest-dry ingest yc-zip silver silver-all iceberg-inspect enrich enrich-all
 
 install:
 	uv sync --dev
@@ -29,3 +29,9 @@ silver-all:
 
 iceberg-inspect:
 	uv run --extra lakehouse python -m job_dwh.lakehouse.maintenance
+
+enrich:
+	uv run python -m job_dwh.enrichment.enrich_vacancies
+
+enrich-all:
+	uv run python -m job_dwh.enrichment.enrich_vacancies --all-dates
