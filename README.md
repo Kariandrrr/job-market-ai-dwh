@@ -64,3 +64,32 @@ uv run --extra lakehouse python -m job_dwh.lakehouse.bronze_to_silver --all-date
 # Inspect Iceberg snapshots, active data files, Time Travel, and run Compaction
 uv run --extra lakehouse python -m job_dwh.lakehouse.maintenance --compact --retain-last 5
 ```
+
+## Stage 3: Incremental AI Enrichment & 1024d Embeddings (`description_hash` Cache)
+
+Extracts structured analytical attributes (`role_family`, `grade_ai`, `work_format_ai`, `min_experience_years`,
+`higher_education_required`, `tech_stack_canonical`, `summary_short`) and L2-normalized `1024`-dimensional unit vectors
+for downstream **`PostgreSQL + pgvector`** matching — with **zero local ML/PyTorch dependencies**:
+
+- **Incremental `SHA-256` Content Cache (`silver_ai/enrichment_cache/part-000.parquet`):** Deduplicates vacancy
+  descriptions by `description_hash` before calling any API, skipping unchanged postings across daily snapshots (
+  `85–100%` token savings on repeat runs).
+- **LLM Hallucination Firewall (`VacancyAIEnrichment` + `stage="llm"` Quarantine):** Enforces strict `Pydantic v2`
+  enums, finite `1024d` unit-vector invariants, and routes malformed LLM responses to
+  `quarantine/stage=llm/dt=YYYY-MM-DD/bad_records.jsonl` with a `30%` Circuit Breaker.
+- **Dual Provider Modes (`0 RUB`):**
+    - `AI_PROVIDER=rule_based` *(default)* — deterministic regex/keyword extraction + signed `1024d` feature hashing (
+      `0` API keys, works fully offline and in CI).
+    - `AI_PROVIDER=gigachat` — Sber **GigaChat-2** REST client (`https://api.giga.chat/v1`) over plain `httpx` with
+      OAuth2 token caching and automatic `hash:1024d` fallback if `/embeddings` returns `402 Payment Required`.
+
+```bash
+# 1. Offline / deterministic enrichment across all accumulated Bronze partitions + SPO semantic search
+uv run python -m job_dwh.enrichment.enrich_vacancies --all-dates \
+  --match-query "Junior Data Engineer SQL Python PySpark Apache Airflow ClickHouse dbt" --spo-only
+
+# 2. Optional: enrich 5 unseen vacancies via live Sber GigaChat-2 API (requires GIGACHAT_CREDENTIALS in .env)
+AI_PROVIDER=gigachat uv run python -m job_dwh.enrichment.enrich_vacancies --max-new 5
+```
+
+
