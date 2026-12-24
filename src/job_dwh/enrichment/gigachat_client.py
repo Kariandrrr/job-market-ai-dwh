@@ -98,7 +98,7 @@ class GigaChatClient:
                 "RqUID": str(uuid.uuid4()),
                 "Authorization": f"Basic {self._clean_basic_credentials()}",
             },
-            data={"scope": self.cfg.gigachat_oauth_scope},
+            data={"scope": self.cfg.gigachat_scope},
         )
 
         resp.raise_for_status()
@@ -138,6 +138,7 @@ class GigaChatClient:
                 headers={
                     "Authorization": f"Bearer {token}",
                     "Accept": "application/json",
+                    "User-Agent": self.cfg.user_agent,
                 },
                 json={
                     "model": self.cfg.gigachat_chat_model,
@@ -171,6 +172,7 @@ class GigaChatClient:
                 headers={
                     "Authorization": f"Bearer {token}",
                     "Accept": "application/json",
+                    "User-Agent": self.cfg.user_agent,
                 },
                 json={
                     "model": self.cfg.gigachat_embedding_model,
