@@ -30,6 +30,8 @@ def l2_normalize(vec: list[float]) -> list[float]:
 
 
 class VacancyAIEnrichment(BaseModel):
+    """Validated AI enrichment record keyed by deterministic `description_hash`."""
+
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
     description_hash: str = Field(min_length=64, max_length=64)
@@ -44,7 +46,7 @@ class VacancyAIEnrichment(BaseModel):
     ai_provider: str = Field(min_length=2)
     embedding_provider: str = Field(min_length=2)
     embedding: list[float]
-    enriched_ai: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    enriched_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @field_validator("role_family", mode="before")
     @classmethod
@@ -91,7 +93,7 @@ class VacancyAIEnrichment(BaseModel):
     def validate_skills_and_embedding(self) -> VacancyAIEnrichment:
         if len(self.embedding) != EMBEDDING_DIM:
             raise ValueError(
-                f"Unexpected embedding length {EMBEDDING_DIM}, got {len(self.embedding)}"
+                f"Expected embedding length {EMBEDDING_DIM}, got {len(self.embedding)}"
             )
         if not all(math.isfinite(x) for x in self.embedding):
             raise ValueError("Embedding contains NaN or infinite values")
