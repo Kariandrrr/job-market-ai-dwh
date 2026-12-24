@@ -37,8 +37,8 @@ def _s3_client(cfg: Settings):
     )
 
 
-def _list_bronze_parquet_key(logical_date: str | None, cfg: Settings) -> list[str]:
-    """List Bronze Parquet keys for a single dt or across all accumulated dates"""
+def _list_bronze_parquet_keys(logical_date: str | None, cfg: Settings) -> list[str]:
+    """List Bronze Parquet keys for a single `dt` or across all accumulated dates."""
     prefix = f"bronze/vacancies/dt={logical_date}/" if logical_date else "bronze/vacancies/"
 
     if cfg.storage_backend == "local":
@@ -71,7 +71,7 @@ def _read_parquet_rows(key: str, cfg: Settings) -> list[dict[str, Any]]:
 
     s3 = _s3_client(cfg)
     try:
-        body = s3.get_object(Bucket=cfg.s3_bucket, key=clean_key)["Body"].read(0)
+        body = s3.get_object(Bucket=cfg.s3_bucket, Key=clean_key)["Body"].read()
     except ClientError as exc:
         code = str(exc.response.get("Error", {}).get("Code", ""))
         if code in {"NoSuchKey", "404", "NotFound"}:
@@ -89,7 +89,12 @@ def _write_bytes(key: str, payload: bytes, content_type: str, cfg: Settings) -> 
         return str(target)
 
     s3 = _s3_client(cfg)
-    s3.put_object(Bucket=cfg.s3_bucket, Key=clean_key, Body=payload, ContentType=content_type)
+    s3.put_object(
+        Bucket=cfg.s3_bucket,
+        Key=clean_key,
+        Body=payload,
+        ContentType=content_type,
+    )
     return f"s3://{cfg.s3_bucket}/{clean_key}"
 
 
@@ -98,15 +103,20 @@ def _write_enrichment_cache(rows: list[dict[str, Any]], cfg: Settings) -> str:
     buf = io.BytesIO()
     pq.write_table(table, buf, compression="snappy")
     return _write_bytes(
-        CACHE_OBJECT_KEY, buf.getvalue(), content_type="application/vnd.apache.parquet", cfg=cfg
+        CACHE_OBJECT_KEY,
+        buf.getvalue(),
+        content_type="application/vnd.apache.parquet",
+        cfg=cfg,
     )
 
 
 def _compose_embedding_text(row: dict[str, Any], canonical_skills: list[str]) -> str:
+    """Build weighted semantic text combining role title, canonical stack, and description."""
     title = str(row.get("title") or "").strip()
     skills = " ".join(canonical_skills or [str(s) for s in (row.get("skills_raw") or [])])
     clean_desc = str(row.get("description_clean") or "").strip()[:1200]
-    return f"{title}. {title}.  Skills: {skills}, {skills}. {clean_desc}"
+    # Repeat title and skills so primary stack carries strong geometric weight
+    return f"{title}. {title}. Skills: {skills}. {skills}. {clean_desc}"
 
 
 def run_ai_enrichment(
@@ -116,16 +126,16 @@ def run_ai_enrichment(
     cfg: Settings = settings,
     giga_client: GigaChatClient | None = None,
 ) -> dict[str, Any]:
-    """Incrementally enrich unseen description_hash records into Silver AI cache"""
+    """Incrementally enrich unseen `description_hash` records into Silver AI cache."""
     target_dt = None if all_dates else (logical_date or date.today().isoformat())
     audit_dt = logical_date or date.today().isoformat()
 
-    bronze_keys = _list_bronze_parquet_key(logical_date=target_dt, cfg=cfg)
+    bronze_keys = _list_bronze_parquet_keys(logical_date=target_dt, cfg=cfg)
     if not bronze_keys:
         scope = "all dates" if all_dates else f"dt={target_dt}"
-        raise FileNotFoundError(f"No Bronze Parquet partitions found for {scope}")
+        raise FileNotFoundError(f"No Bronze Parquet partitions found for {scope}.")
 
-    # 1. Deduplicate incoming Bronze rows by content-addressable description_hash
+    # 1. Deduplicate incoming Bronze rows by content-addressable `description_hash`
     unique_by_hash: dict[str, dict[str, Any]] = {}
     total_bronze_rows = 0
     for key in bronze_keys:
@@ -135,7 +145,7 @@ def run_ai_enrichment(
             if len(desc_hash) == 64 and desc_hash not in unique_by_hash:
                 unique_by_hash[desc_hash] = row
 
-    # 2. Loading existing enrichment cache
+    # 2. Load existing enrichment cache
     cached_rows = _read_parquet_rows(CACHE_OBJECT_KEY, cfg=cfg)
     cache_by_hash: dict[str, dict[str, Any]] = {
         str(r["description_hash"]): r for r in cached_rows if r.get("description_hash")
@@ -148,7 +158,7 @@ def run_ai_enrichment(
 
     hit_ratio = (cache_hits / len(unique_by_hash) * 100.0) if unique_by_hash else 100.0
     print(
-        f"[AL Enrichment] Bronze rows={total_bronze_rows}, unique texts={len(unique_by_hash)}, "
+        f"[AI Enrichment] Bronze rows={total_bronze_rows}, unique texts={len(unique_by_hash)}, "
         f"cache_hits={cache_hits} ({hit_ratio:.1f}% saved!), to_enrich={len(missing_hashes)}"
     )
 
@@ -168,7 +178,7 @@ def run_ai_enrichment(
 
     for idx, desc_hash in enumerate(missing_hashes):
         src_row = unique_by_hash[desc_hash]
-        res_source = str(src_row.get("record_source") or "unknown")
+        rec_source = str(src_row.get("record_source") or "unknown")
         vac_id = str(src_row.get("source_vacancy_id") or "") or None
         raw_llm_output: dict[str, Any] | str = {}
 
@@ -203,28 +213,28 @@ def run_ai_enrichment(
                             )
                             embedding_fallback_warned = True
                         vector = compute_hash_embedding(emb_input)
-                        emb_prov_label = "hash:1014d"
+                        emb_prov_label = "hash:1024d"
                     else:
                         raise
-                else:
-                    vector = compute_hash_embedding(emb_input)
-                    emb_prov_label = "hash:1024d"
+            else:
+                vector = compute_hash_embedding(emb_input)
+                emb_prov_label = "hash:1024d"
 
-                validated = VacancyAIEnrichment.model_validate(
-                    {
-                        **attrs,
-                        "description_hash": desc_hash,
-                        "ai_provider": ai_prov_label,
-                        "embedding_provider": emb_prov_label,
-                        "embedding": vector,
-                    }
-                )
-                cache_by_hash[desc_hash] = validated.model_dump()
-                quarantine.mark_valid()
-                newly_enriched += 1
+            validated = VacancyAIEnrichment.model_validate(
+                {
+                    **attrs,
+                    "description_hash": desc_hash,
+                    "ai_provider": ai_prov_label,
+                    "embedding_provider": emb_prov_label,
+                    "embedding": vector,
+                }
+            )
+            cache_by_hash[desc_hash] = validated.model_dump()
+            quarantine.mark_valid()
+            newly_enriched += 1
         except (ValidationError, ValueError, TypeError, KeyError, httpx.HTTPError) as exc:
             quarantine.add_rejected(
-                record_source=res_source,
+                record_source=rec_source,
                 raw_payload=raw_llm_output or {"description_hash": desc_hash},
                 error=exc,
                 source_vacancy_id=vac_id,
@@ -234,11 +244,11 @@ def run_ai_enrichment(
     if quarantine.rejected_count > 0:
         q_key = f"quarantine/stage=llm/dt={audit_dt}/bad_records.jsonl"
         quarantine_uri = _write_bytes(
-            q_key, quarantine.to_jsonl_bytes(), content_type="appliication/x-ndjson", cfg=cfg
+            q_key, quarantine.to_jsonl_bytes(), content_type="application/x-ndjson", cfg=cfg
         )
         print(
-            f" ! Quanrantined {quarantine.rejected_count} invalid LLM output(s) "
-            f"{quarantine.error_rate:.1%}) -> {quarantine_uri}"
+            f"  ! Quarantined {quarantine.rejected_count} invalid LLM output(s) "
+            f"({quarantine.error_rate:.1%}) -> {quarantine_uri}"
         )
 
     quarantine.check_circuit_breaker()
@@ -265,7 +275,10 @@ def run_ai_enrichment(
 
 
 def search_similar_vacancies(
-    query_text: str, top_k: int = 5, spo_only: bool = False, cfg: Settings = settings
+    query_text: str,
+    top_k: int = 5,
+    spo_only: bool = False,
+    cfg: Settings = settings,
 ) -> list[dict[str, Any]]:
     """Rank cached vacancies by cosine similarity to a natural-language query or resume"""
     cached_rows = _read_parquet_rows(CACHE_OBJECT_KEY, cfg=cfg)
@@ -297,6 +310,7 @@ def search_similar_vacancies(
                 "description_hash": row["description_hash"],
             }
         )
+
     scored.sort(key=lambda item: item["similarity"], reverse=True)
     return scored[:top_k]
 
@@ -332,10 +346,16 @@ def _parse_args() -> argparse.Namespace:
 
 if __name__ == "__main__":
     args = _parse_args()
-    run_ai_enrichment(logical_date=args.dt, all_dates=args.all_dates, max_new=args.max_new)
+    run_ai_enrichment(
+        logical_date=args.dt,
+        all_dates=args.all_dates,
+        max_new=args.max_new,
+    )
     if args.match_query:
         matches = search_similar_vacancies(
-            query_text=args.match_query, top_k=5, spo_only=args.spo_only
+            query_text=args.match_query,
+            top_k=5,
+            spo_only=args.spo_only,
         )
         print(f"\nTop-{len(matches)} semantic matches for: {args.match_query!r}")
         for rank, item in enumerate(matches, start=1):
