@@ -240,7 +240,7 @@ def test_llm_hallucination_routes_to_llm_quarantine_without_dropping_valid_rows(
     res = run_ai_enrichment(
         logical_date="2026-12-21",
         cfg=cfg,
-        giga_client=FakeGigaClient(),  # type: ignore[arg-type]
+        giga_client=FakeGigaClient(),
     )
 
     assert res["newly_enriched"] == 3

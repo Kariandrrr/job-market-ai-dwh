@@ -20,18 +20,24 @@ from job_dwh.config import Settings, settings
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 SYSTEM_EXTRACTION_PROMPT = (
-    "You are a strict data extraction service for an analytical IT Job DWH.\n"
-    "Return ONLY a single valid JSON object (no markdown commentary) with these exact keys:\n"
+    "You are a strict JSON extraction service for an analytical IT Job DWH.\n"
+    "Return ONLY a single valid JSON object (no markdown, no comments) with these exact keys:\n"
     "{\n"
-    '  "role_family": "data_engineer" | "dwh_developer" | "analytics_engineer" | '
-    '"bi_developer" | "data_analyst" | "ml_engineer" | "other",\n'
-    '  "grade_ai": "intern" | "junior" | "middle" | "senior" | "lead" | "unknown",\n'
-    '  "work_format_ai": "remote" | "hybrid" | "office" | "unknown",\n'
-    '  "min_experience_years": integer (0..15) or null,\n'
-    '  "higher_education_required": boolean (true ONLY if a university degree is mandatory),\n'
-    '  "tech_stack_canonical": ["SQL", "Python", ... up to 15 canonical tool names],\n'
-    '  "summary_short": "1 concise Russian sentence summarizing the vacancy (15..250 chars)"\n'
+    '  "role_family": "data_engineer",\n'
+    '  "grade_ai": "middle",\n'
+    '  "work_format_ai": "remote",\n'
+    '  "min_experience_years": 2,\n'
+    '  "higher_education_required": false,\n'
+    '  "tech_stack_canonical": ["SQL", "Python", "PySpark"],\n'
+    '  "summary_short": "Разработка ETL-пайплайнов и витрин данных в корпоративном DWH."\n'
     "}\n"
+    "Allowed enum values (choose ONE string per field, never join with '|'):\n"
+    "- role_family: data_engineer, dwh_developer, analytics_engineer, bi_developer, "
+    "data_analyst, ml_engineer, other (use 'other' for Backend, DevOps, QA, DBA, etc.)\n"
+    "- grade_ai: intern, junior, middle, senior, lead, unknown\n"
+    "- work_format_ai: remote, hybrid, office, unknown\n"
+    "- min_experience_years: integer 0..15 or null\n"
+    "- higher_education_required: true ONLY if university degree is strictly mandatory, else false"
 )
 
 

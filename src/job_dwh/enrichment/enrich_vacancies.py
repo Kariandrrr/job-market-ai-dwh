@@ -251,8 +251,6 @@ def run_ai_enrichment(
             f"({quarantine.error_rate:.1%}) -> {quarantine_uri}"
         )
 
-    quarantine.check_circuit_breaker()
-
     cache_uri: str | None = None
     if cache_by_hash:
         merged_rows = list(cache_by_hash.values())
@@ -261,6 +259,8 @@ def run_ai_enrichment(
             f"  ✓ Enrichment cache updated: total_cached={len(merged_rows)} "
             f"(+{newly_enriched} new) -> {cache_uri}"
         )
+
+    quarantine.check_circuit_breaker()
 
     return {
         "bronze_rows_scanned": total_bronze_rows,

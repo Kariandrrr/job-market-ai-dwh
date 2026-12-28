@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -51,32 +52,80 @@ class VacancyAIEnrichment(BaseModel):
     @field_validator("role_family", mode="before")
     @classmethod
     def normalize_role_family(cls, value: object) -> str:
+        if value is None:
+            return "other"
         if not isinstance(value, str):
             raise TypeError("role_family must be a string")
-        return value.strip().lower()
+        cleaned = value.strip().lower().replace(" ", "_").replace("-", "_")
+        if "|" in cleaned or "/" in cleaned:
+            cleaned = re.split(r"[|/]", cleaned)[0].strip()
+        canonical = {
+            "data_engineer",
+            "dwh_developer",
+            "analytics_engineer",
+            "bi_developer",
+            "data_analyst",
+            "ml_engineer",
+            "other",
+        }
+        if cleaned in canonical:
+            return cleaned
+        aliases = {
+            "de": "data_engineer",
+            "big_data_engineer": "data_engineer",
+            "etl_developer": "dwh_developer",
+            "dwh_engineer": "dwh_developer",
+            "database_developer": "dwh_developer",
+            "bi_analyst": "bi_developer",
+            "product_analyst": "data_analyst",
+            "business_analyst": "data_analyst",
+            "system_analyst": "data_analyst",
+            "data_scientist": "ml_engineer",
+            "ds": "ml_engineer",
+            "ai_engineer": "ml_engineer",
+            "mlops_engineer": "ml_engineer",
+        }
+        return aliases.get(cleaned, "other")
 
     @field_validator("grade_ai", mode="before")
     @classmethod
     def normalize_grade(cls, value: object) -> str:
+        if value is None:
+            return "unknown"
         if not isinstance(value, str):
             raise TypeError("grade_ai must be a string")
-        cleaned = value.strip().lower()
+        cleaned = value.strip().lower().rstrip("+")
+        if "|" in cleaned or "/" in cleaned:
+            cleaned = re.split(r"[|/]", cleaned)[0].strip().rstrip("+")
         aliases = {
+            "": "unknown",
+            "any": "unknown",
             "trainee": "intern",
             "jr": "junior",
             "mid": "middle",
             "sr": "senior",
             "team_lead": "lead",
             "teamlead": "lead",
+            "tech_lead": "lead",
+            "architect": "lead",
         }
         return aliases.get(cleaned, cleaned)
 
     @field_validator("work_format_ai", mode="before")
     @classmethod
     def normalize_work_format(cls, value: object) -> str:
+        if value is None:
+            return "unknown"
         if not isinstance(value, str):
             raise TypeError("work_format_ai must be a string")
-        return value.strip().lower()
+        cleaned = value.strip().lower()
+        if any(sep in cleaned for sep in ("|", "/", ",")):
+            parts = {p.strip() for p in re.split(r"[|/,]", cleaned)}
+            for preferred in ("remote", "hybrid", "office"):
+                if preferred in parts:
+                    return preferred
+            return "unknown"
+        return cleaned or "unknown"
 
     @field_validator("enriched_at", mode="before")
     @classmethod
@@ -88,6 +137,22 @@ class VacancyAIEnrichment(BaseModel):
         else:
             raise TypeError(f"Unsupported enriched_at type: {type(value)!r}")
         return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+    field_validator("min_experiece_years", mode="before")
+
+    @classmethod
+    def normalize_experience(cls, value: object) -> int | None:
+        if value is None or value == "":
+            return None
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            years = int(round(float(value)))
+            return max(0, min(20, years))
+        if isinstance(value, str):
+            m = re.search(r"\d+", value)
+            return max(0, min(20, int(m.group(0)))) if m else None
+        return None
 
     @model_validator(mode="after")
     def validate_skills_and_embedding(self) -> VacancyAIEnrichment:
