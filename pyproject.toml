@@ -10,23 +10,17 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "boto3>=1.35.0",
-    "boto3-stubs~=1.44.18",
     "httpx>=0.27.2",
     "pyarrow>=18.0.0",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.6.0",
-    "ruff>=0.17.6",
     "tenacity>=9.0.0",
 ]
 
 [project.optional-dependencies]
 lakehouse = [
     "pyspark>=3.5.3,<3.6.0",
-    "py4j>=0.10.9.7,<0.10.9.10"
-]
-ai = [
-    "sentence-transformers>=3.3.0",
-    "openai>=1.55.0",
+    "py4j>=0.10.9.7,<0.10.9.10",
 ]
 dwh = [
     "dbt-core>=1.9.0",
@@ -42,14 +36,9 @@ ui = [
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",
-    "ruff>=0.17.7",
+    "ruff>=0.8.0",
     "sqlfluff>=3.2.0",
 ]
-
-
-[tool.ruff.format]
-quote-style = "double"
-indent-style = "space"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/job_dwh"]
@@ -57,7 +46,7 @@ packages = ["src/job_dwh"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src"]
+src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
